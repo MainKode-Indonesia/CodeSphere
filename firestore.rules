@@ -1,0 +1,172 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isProjectMember(data) {
+      return isSignedIn() && (
+        data.ownerId == request.auth.uid ||
+        (
+          'collaborators' in data &&
+          data.collaborators is list &&
+          (
+            request.auth.uid in data.collaborators ||
+            (request.auth.token.email != null && request.auth.token.email in data.collaborators)
+          )
+        )
+      );
+    }
+
+    function isValidProject(data, projectId) {
+      return data.keys().hasAll(['id', 'name', 'ownerId']) &&
+        data.keys().hasOnly(['id', 'name', 'description', 'ownerId', 'collaborators', 'createdAt', 'updatedAt']) &&
+        data.id == projectId &&
+        data.ownerId is string && data.ownerId.size() <= 128 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 128 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 512)) &&
+        (!('collaborators' in data) || (data.collaborators is list && data.collaborators.size() <= 50)) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidFile(data, projectId, fileId) {
+      return data.keys().hasAll(['id', 'projectId', 'path']) &&
+        data.keys().hasOnly(['id', 'projectId', 'path', 'content', 'updatedAt']) &&
+        data.id == fileId &&
+        data.projectId == projectId &&
+        data.path is string && data.path.size() > 0 && data.path.size() <= 256 &&
+        (!('content' in data) || (data.content is string && data.content.size() <= 1048576)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidCommit(data, projectId, commitId) {
+      return data.keys().hasAll(['id', 'projectId', 'message']) &&
+        data.keys().hasOnly(['id', 'projectId', 'authorId', 'authorEmail', 'message', 'timestamp']) &&
+        data.id == commitId &&
+        data.projectId == projectId &&
+        data.message is string && data.message.size() > 0 && data.message.size() <= 256 &&
+        (!('authorId' in data) || (data.authorId is string && data.authorId.size() <= 128)) &&
+        (!('authorEmail' in data) || (data.authorEmail is string && data.authorEmail.size() <= 256)) &&
+        (!('timestamp' in data) || (data.timestamp is string && data.timestamp.size() <= 64));
+    }
+
+    // Only the workspace owner may remove existing collaborators
+    function preservesCollaboratorsUnlessOwner() {
+      return existing().ownerId == request.auth.uid || (
+        (!('collaborators' in existing()) && !('collaborators' in incoming())) ||
+        (
+          'collaborators' in existing() &&
+          'collaborators' in incoming() &&
+          incoming().collaborators.hasAll(existing().collaborators)
+        )
+      );
+    }
+
+    // Users collection (PII isolated to owner)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(userId) && userId == request.auth.uid &&
+        incoming().keys().hasAll(['id', 'email']) &&
+        incoming().keys().hasOnly(['id', 'email', 'displayName', 'createdAt']) &&
+        incoming().id == request.auth.uid &&
+        incoming().email is string && incoming().email.size() <= 256 &&
+        (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() <= 128)) &&
+        (!('createdAt' in incoming()) || (incoming().createdAt is string && incoming().createdAt.size() <= 64));
+      allow update: if isSignedIn() && isValidId(userId) && userId == request.auth.uid &&
+        incoming().keys().hasAll(['id', 'email']) &&
+        incoming().keys().hasOnly(['id', 'email', 'displayName', 'createdAt']) &&
+        incoming().id == existing().id &&
+        incoming().email == existing().email &&
+        (!('displayName' in incoming()) || (incoming().displayName is string && incoming().displayName.size() <= 128));
+      allow delete: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+    }
+
+    // Extensions collection (public read-only catalog)
+    match /extensions/{extensionId} {
+      allow read, list: if true;
+      allow write: if false;
+    }
+
+    // Projects collection
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && isProjectMember(existing());
+      allow list: if isSignedIn() && (
+        existing().ownerId == request.auth.uid ||
+        (request.auth.token.email != null && request.auth.token.email in existing().collaborators)
+      );
+
+      allow create: if isSignedIn() && isValidId(projectId) &&
+        isValidProject(incoming(), projectId) &&
+        incoming().ownerId == request.auth.uid;
+
+      allow update: if isSignedIn() && isValidId(projectId) &&
+        isValidProject(incoming(), projectId) &&
+        isProjectMember(existing()) &&
+        preservesCollaboratorsUnlessOwner() &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().id == existing().id;
+
+      allow delete: if isSignedIn() && isValidId(projectId) &&
+        existing().ownerId == request.auth.uid;
+
+      // Project Subcollections: files (and legacy commits cleanup)
+      match /files/{fileId} {
+        function hasParentAccess() {
+          return exists(/databases/$(database)/documents/projects/$(projectId)) &&
+            isProjectMember(get(/databases/$(database)/documents/projects/$(projectId)).data);
+        }
+
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(fileId) && hasParentAccess();
+        allow list: if isSignedIn() && hasParentAccess();
+
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(fileId) &&
+          isValidFile(incoming(), projectId, fileId) &&
+          hasParentAccess();
+
+        allow update: if isSignedIn() && isValidId(projectId) && isValidId(fileId) &&
+          isValidFile(incoming(), projectId, fileId) &&
+          hasParentAccess() &&
+          incoming().id == existing().id &&
+          incoming().projectId == existing().projectId;
+
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(fileId) && hasParentAccess();
+      }
+
+      match /commits/{commitId} {
+        function hasParentAccess() {
+          return exists(/databases/$(database)/documents/projects/$(projectId)) &&
+            isProjectMember(get(/databases/$(database)/documents/projects/$(projectId)).data);
+        }
+
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(commitId) && hasParentAccess();
+        allow list: if isSignedIn() && hasParentAccess();
+        allow create: if false;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(commitId) &&
+          exists(/databases/$(database)/documents/projects/$(projectId)) &&
+          get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+      }
+    }
+  }
+}

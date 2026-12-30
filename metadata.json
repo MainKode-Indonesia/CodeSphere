@@ -1,0 +1,6 @@
+{
+  "name": "CodeSphere IDE",
+  "description": "Professional web-based IDE with real-time collaboration, Git integration, interactive terminal, custom themes, and AI assistance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,94 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile data",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 256 },
+        "displayName": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "IDE Workspace Project",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 512 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "collaborators": { "type": "array", "maxLength": 50 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerId"]
+    },
+    "File": {
+      "title": "File",
+      "description": "Project source code file",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "path": { "type": "string", "maxLength": 256 },
+        "content": { "type": "string", "maxLength": 1048576 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "projectId", "path"]
+    },
+    "Commit": {
+      "title": "Commit",
+      "description": "Git commit history record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "authorEmail": { "type": "string", "maxLength": 256 },
+        "message": { "type": "string", "maxLength": 256 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "projectId", "message"]
+    },
+    "Extension": {
+      "title": "Extension",
+      "description": "IDE Extension or Theme package",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 128 },
+        "version": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 256 },
+        "author": { "type": "string", "maxLength": 128 },
+        "installed": { "type": "boolean" }
+      },
+      "required": ["id", "name"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "User" },
+      "description": "User profiles"
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "Project" },
+      "description": "Projects workspace"
+    },
+    "/projects/{projectId}/files/{fileId}": {
+      "schema": { "$ref": "File" },
+      "description": "Files in project"
+    },
+    "/projects/{projectId}/commits/{commitId}": {
+      "schema": { "$ref": "Commit" },
+      "description": "Git commits in project"
+    },
+    "/extensions/{extensionId}": {
+      "schema": { "$ref": "Extension" },
+      "description": "Available extensions and themes"
+    }
+  }
+}
